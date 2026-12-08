@@ -1,0 +1,7 @@
+{
+  "name": "ppt-remote-pusher",
+  "type": "module",
+  "dependencies": {
+    "pusher": "^5.2.0"
+  }
+}

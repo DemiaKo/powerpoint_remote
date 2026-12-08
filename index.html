@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>PPT Пульт</title>
+  <script src="https://js.pusher.com/8.2.0/pusher.min.js"></script>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, sans-serif; }
+    body {
+      margin: 0; padding: 16px; background: #121212; color: #f0f0f0;
+      display: flex; flex-direction: column; height: 100dvh; gap: 14px;
+    }
+    .join {
+      margin: auto; width: 100%; max-width: 340px;
+      display: flex; flex-direction: column; gap: 12px;
+    }
+    .join input {
+      padding: 16px; border-radius: 12px; border: 1px solid #333;
+      background: #1e1e1e; color: #fff; font-size: 24px;
+      text-align: center; letter-spacing: 6px; text-transform: uppercase;
+    }
+    .header { display: flex; justify-content: space-between; align-items: center; font-size: 16px; color: #aaa; }
+    .badge { padding: 4px 10px; border-radius: 999px; font-size: 13px; background: #2a2a2a; }
+    .badge.ok { background: #14532d; color: #86efac; }
+    .badge.warn { background: #7f1d1d; color: #fca5a5; }
+    .notes {
+      flex: 1; background: #1e1e1e; border-radius: 14px; padding: 16px;
+      overflow-y: auto; font-size: 20px; line-height: 1.5; white-space: pre-wrap;
+    }
+    .controls { display: grid; grid-template-columns: 1fr 2fr; gap: 12px; height: 92px; }
+    button {
+      border: none; border-radius: 14px; font-size: 20px; font-weight: 600;
+      color: white; touch-action: manipulation; cursor: pointer;
+    }
+    .prev { background: #333; }
+    .next, .primary { background: #2563eb; padding: 16px; }
+    button:active { opacity: 0.75; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div id="joinScreen" class="join">
+    <h2 style="text-align:center; margin:0;">Код презентації</h2>
+    <input id="codeInput" maxlength="6" placeholder="ABCD" autocomplete="off">
+    <button class="primary" onclick="connect()">Підключитись</button>
+  </div>
+
+  <div id="remoteScreen" class="hidden" style="display:flex; flex-direction:column; height:100%; gap:14px;">
+    <div class="header">
+      <span id="counter">Слайд —</span>
+      <span id="status" class="badge">Підключення...</span>
+    </div>
+    <div class="notes" id="notes">Очікування відповіді від агента...</div>
+    <div class="controls">
+      <button class="prev" onclick="sendCmd('prev')">← Назад</button>
+      <button class="next" onclick="sendCmd('next')">Далі →</button>
+    </div>
+  </div>
+
+  <script>
+    let roomCode = "";
+    let pusherClient = null;
+
+    function setBadge(text, cls) {
+      const el = document.getElementById("status");
+      el.textContent = text;
+      el.className = `badge ${cls || ""}`;
+    }
+
+    async function startRoom(rawCode) {
+      roomCode = rawCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+      if (!roomCode) return;
+
+      document.getElementById("joinScreen").classList.add("hidden");
+      document.getElementById("remoteScreen").classList.remove("hidden");
+      history.replaceState(null, "", `?code=${encodeURIComponent(roomCode)}`);
+
+      const cfgRes = await fetch("/api/pusher");
+      const cfg = await cfgRes.json();
+
+      pusherClient = new Pusher(cfg.key, { cluster: cfg.cluster });
+
+      pusherClient.connection.bind("connected", () => setBadge(`Онлайн (${roomCode})`, "ok"));
+      pusherClient.connection.bind("disconnected", () => setBadge("Немає звʼязку", "warn"));
+      pusherClient.connection.bind("unavailable", () => setBadge("Офлайн", "warn"));
+
+      const channel = pusherClient.subscribe(`ppt-${roomCode}`);
+
+      channel.bind("pusher:subscription_succeeded", () => sendCmd("sync"));
+
+      channel.bind("state", (data) => {
+        const notesEl = document.getElementById("notes");
+        const counterEl = document.getElementById("counter");
+
+        if (data.error) {
+          notesEl.textContent = data.error;
+          return;
+        }
+        counterEl.textContent = `Слайд ${data.slide} / ${data.total}`;
+        notesEl.textContent = data.notes || "(Нотаток до цього слайда немає)";
+      });
+    }
+
+    function connect() {
+      startRoom(document.getElementById("codeInput").value);
+    }
+
+    async function sendCmd(action) {
+      if (!roomCode) return;
+      await fetch("/api/pusher", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: roomCode, event: "cmd", data: { action } }),
+      });
+    }
+
+    // Після розблокування екрана телефону підтягуємо актуальний слайд
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && roomCode) sendCmd("sync");
+    });
+
+    const urlCode = new URLSearchParams(location.search).get("code");
+    if (urlCode) startRoom(urlCode);
+  </script>
+</body>
+</html>
